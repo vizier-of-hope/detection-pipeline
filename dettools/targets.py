@@ -93,7 +93,25 @@ ELASTIC_CLOUDTRAIL_FIELDS = {
 
 
 def _pipeline(*transformations) -> ProcessingPipeline:
-    return ProcessingPipeline(name="cloudtrail", priority=10, items=[ProcessingItem(t) for t in transformations])
+    return ProcessingPipeline(name="dettools", priority=10, items=[ProcessingItem(t) for t in transformations])
+
+
+def _asim_pipeline() -> ProcessingPipeline:
+    """sentinel_asim_pipeline() with OriginalFileName working on imProcessCreate.
+
+    ASIM parsers disagree on the column: Defender XDR fills TargetProcessFileOriginalName, Sysmon
+    fills TargetProcessFilename. pySigma-backend-kusto 1.0.1 maps to both, but its imProcessCreate
+    column list lacks TargetProcessFilename (a documented ASIM column), so its own field check
+    rejects the rule. Map to the column it accepts, then add the other one after that check.
+    `+` runs pipelines in the order written. Drop this once upstream lists the column.
+    """
+    return (
+        _pipeline(FieldMappingTransformation({"OriginalFileName": "TargetProcessFileOriginalName"}))
+        + sentinel_asim_pipeline()
+        + _pipeline(FieldMappingTransformation(
+            {"TargetProcessFileOriginalName": ["TargetProcessFileOriginalName", "TargetProcessFilename"]}
+        ))
+    )
 
 
 @dataclass(frozen=True)
@@ -180,7 +198,7 @@ TARGETS: dict[str, Target] = {t.key: t for t in [
         caveat="Advanced-hunting tables (DeviceProcessEvents...). In Sentinel these need the Defender XDR connector.",
     ),
     Target(
-        "sentinel_asim", "Microsoft Sentinel (ASIM)", "KQL", lambda: KustoBackend(sentinel_asim_pipeline()),
+        "sentinel_asim", "Microsoft Sentinel (ASIM)", "KQL", lambda: KustoBackend(_asim_pipeline()),
         ext="kql",
         caveat="ASIM parsers (imProcessCreate...). Fields without an ASIM mapping fail conversion.",
     ),

@@ -8,6 +8,21 @@ Targets: `microsoft_xdr` (advanced-hunting tables: `DeviceProcessEvents`,
 In **Sentinel**, the `Device*` tables only exist with the Microsoft Defender XDR connector
 streaming raw events. Without it, use ASIM or `SecurityEvent` / `Event` (Sysmon) tables.
 
+### `OriginalFileName` in ASIM
+
+ASIM parsers store the PE original file name in different columns, so `sentinel_asim` checks both
+`TargetProcessFileOriginalName` and `TargetProcessFilename`:
+
+| Source behind `imProcessCreate` | `TargetProcessFileOriginalName` | `TargetProcessFilename` |
+|---|---|---|
+| Defender XDR | original file name | name on disk |
+| Sysmon (Windows) | empty | original file name |
+| Security / Windows events (4688) | empty | name on disk |
+
+Event 4688 does not record the original file name, so a renamed binary is not caught there. The
+mapping is in `_asim_pipeline()` in `dettools/targets.py`, which works around a missing column in
+pySigma-backend-kusto 1.0.1.
+
 ## Semantics that bite
 
 - Precedence is SQL-like: `not()` > `and` > `or`. Always parenthesize mixed logic.
