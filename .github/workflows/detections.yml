@@ -108,11 +108,34 @@ jobs:
           path: build/
           retention-days: 30
 
+  # Job-level `if` cannot read secrets, so this job looks first. With no SIEM secrets (a fork, or a
+  # repo with no lab attached) the deploy jobs are skipped and the job summary says why.
+  staging-credentials:
+    name: Check staging credentials
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: staging
+      deployment: false  # reads the environment's secrets without recording a deployment
+    outputs:
+      target: ${{ steps.check.outputs.target }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Find configured SIEMs
+        id: check
+        run: python3 -m dettools.deploy_check --environment staging --target ${{ vars.DEPLOY_TARGET || 'all' }}
+        env:
+          SPLUNK_URL_SET: ${{ secrets.SPLUNK_URL != '' }}
+          SPLUNK_TOKEN_SET: ${{ secrets.SPLUNK_TOKEN != '' }}
+          KIBANA_URL_SET: ${{ secrets.KIBANA_URL != '' }}
+          KIBANA_API_KEY_SET: ${{ secrets.KIBANA_API_KEY != '' }}
+
   # Staging gets everything, including experimental rules, so they can be tuned on real data.
   deploy-staging:
     name: Deploy to staging
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    needs: build
+    if: needs.staging-credentials.outputs.target != ''
+    needs: staging-credentials
     runs-on: ubuntu-latest
     environment: staging
     steps:
@@ -127,7 +150,7 @@ jobs:
           name: detections-build
           path: build/
       - name: Deploy
-        run: python -m dettools.deploy --target ${{ vars.DEPLOY_TARGET || 'all' }} --min-status experimental
+        run: python -m dettools.deploy --target ${{ needs.staging-credentials.outputs.target }} --min-status experimental
         env:
           SPLUNK_URL: ${{ secrets.SPLUNK_URL }}
           SPLUNK_TOKEN: ${{ secrets.SPLUNK_TOKEN }}
@@ -137,10 +160,11 @@ jobs:
           KIBANA_SPACE: ${{ vars.KIBANA_SPACE }}
 
   # Production only gets test/stable rules, and waits for an approver on the 'production' environment.
+  # It is skipped when staging was, and never gets a SIEM that staging did not deploy to.
   deploy-production:
     name: Deploy to production
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    needs: deploy-staging
+    needs: [staging-credentials, deploy-staging]
     runs-on: ubuntu-latest
     environment: production
     steps:
@@ -154,8 +178,20 @@ jobs:
         with:
           name: detections-build
           path: build/
+      - name: Find configured SIEMs
+        id: check
+        run: >-
+          python -m dettools.deploy_check --environment production
+          --target ${{ vars.DEPLOY_TARGET || 'all' }}
+          --limit-to ${{ needs.staging-credentials.outputs.target }}
+        env:
+          SPLUNK_URL_SET: ${{ secrets.SPLUNK_URL != '' }}
+          SPLUNK_TOKEN_SET: ${{ secrets.SPLUNK_TOKEN != '' }}
+          KIBANA_URL_SET: ${{ secrets.KIBANA_URL != '' }}
+          KIBANA_API_KEY_SET: ${{ secrets.KIBANA_API_KEY != '' }}
       - name: Deploy
-        run: python -m dettools.deploy --target ${{ vars.DEPLOY_TARGET || 'all' }} --min-status test
+        if: steps.check.outputs.target != ''
+        run: python -m dettools.deploy --target ${{ steps.check.outputs.target }} --min-status test
         env:
           SPLUNK_URL: ${{ secrets.SPLUNK_URL }}
           SPLUNK_TOKEN: ${{ secrets.SPLUNK_TOKEN }}
