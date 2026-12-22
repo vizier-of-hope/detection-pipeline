@@ -173,6 +173,32 @@ def test_compiled_esql_has_no_case_sensitive_string_match():
             assert m.group(1).lstrip("(").startswith("to_lower("), f"{loaded.path.name}: {m.group(0)!r}"
 
 
+def test_sentinel_asim_converts_every_endpoint_rule():
+    target = TARGETS["sentinel_asim"]
+    rules = [r for r in load_rules() if target.applies_to(r.rule)]
+    assert rules
+    for loaded in rules:
+        assert join_queries(convert(target, loaded.rule)).startswith("imProcessCreate"), loaded.path
+
+
+@pytest.mark.parametrize("condition, expected", [
+    ("sel", '{0} =~ "a.exe" or {1} =~ "a.exe"'),
+    ("sel and other", '({0} =~ "a.exe" or {1} =~ "a.exe") and TargetProcessCommandLine contains "x"'),
+    ("other and not sel", 'TargetProcessCommandLine contains "x" and (not(({0} =~ "a.exe" or {1} =~ "a.exe")))'),
+])
+def test_sentinel_asim_original_file_name_checks_both_columns(condition, expected):
+    # Defender XDR data has the PE original name in the first column, Sysmon data in the second.
+    # Querying only one compiles fine but misses renamed binaries from the other source.
+    rule = SigmaRule.from_dict({
+        "title": "ASIM OriginalFileName probe",
+        "logsource": {"category": "process_creation", "product": "windows"},
+        "detection": {"sel": {"OriginalFileName": "a.exe"}, "other": {"CommandLine|contains": "x"}, "condition": condition},
+    })
+    query = " ".join(join_queries(convert(TARGETS["sentinel_asim"], rule)).split())
+    where = expected.format("TargetProcessFileOriginalName", "TargetProcessFilename")
+    assert query == f"imProcessCreate | where {where}"
+
+
 def test_cloudtrail_targets_map_fields_per_siem():
     # CloudTrail rules use CloudTrail's JSON names; each target must rewrite them to its schema
     # and must not run on endpoint rules (and vice versa).
