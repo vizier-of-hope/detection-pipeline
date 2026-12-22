@@ -1,8 +1,9 @@
 # Detection-as-Code Pipeline
 
-Sigma rules in Git, tested on every pull request, compiled to 10 SIEM query languages
-(Splunk SPL/CIM, Elastic Lucene/EQL/ES|QL, Defender XDR and Sentinel ASIM KQL, CrowdStrike
-LogScale, Google SecOps UDM/YARA-L), and deployed to Splunk and Elastic through gated environments.
+Sigma rules in Git, tested on every pull request, compiled to 11 SIEM query targets
+(Splunk SPL/CIM, Elastic Lucene/EQL/ES|QL, Defender XDR, Sentinel ASIM and Entra sign-in KQL,
+CrowdStrike LogScale, Google SecOps UDM/YARA-L), and deployed to Splunk and Elastic through gated
+environments.
 
 A Claude Code subagent, `detection-engineer` (`.claude/agents/detection-engineer.md`), writes,
 translates and reviews detections using this tooling and the references in `docs/siem/`.
@@ -30,6 +31,7 @@ merge to main ──► same gates ──► deploy-staging (all rules) ──�
 | `docs/siem/` | Per-language references, field mappings, review checklist |
 | `.claude/agents/detection-engineer.md` | The detection engineering agent |
 | `dettools/deploy.py` | Upserts Splunk saved searches (REST) and imports Kibana detection rules |
+| `dettools/deploy_check.py` | Tells the CI deploy jobs which SIEMs have secrets, so the others are skipped |
 | `.github/workflows/detections.yml` | The CI/CD pipeline |
 
 ## Pipeline gates
@@ -38,8 +40,8 @@ merge to main ──► same gates ──► deploy-staging (all rules) ──�
 2. **Validate**: `sigma check --fail-on-issues` (spec, condition and ATT&CK tag checks), then `python -m dettools.validate` (team policy).
 3. **Test**: `pytest`. Each rule must match every true positive and no true negative. The evaluator also has its own self-tests, plus tests for conversion and deployment.
 4. **Build**: converts all rules, writes a job summary, runs a deploy dry-run, uploads `build/` as an artifact.
-5. **Deploy staging**: on merge to `main`, deploys every rule, including `experimental`, so new rules can be tuned on real data.
-6. **Deploy production**: after approval, deploys only `test` and `stable` rules.
+5. **Deploy staging**: on merge to `main`, deploys every rule, including `experimental`, so new rules can be tuned on real data. A SIEM with no secrets configured is skipped, and the job summary says so; with none at all, both deploy jobs are skipped.
+6. **Deploy production**: after approval, deploys only `test` and `stable` rules, and only to SIEMs that staging deployed to.
 
 ## Rule lifecycle
 
@@ -82,7 +84,7 @@ Optional: `pip install pre-commit && pre-commit install` runs the same gates on 
 3. In each environment, add the secrets for the SIEM it targets:
    - Splunk: `SPLUNK_URL` (management port, e.g. `https://splunk:8089`), `SPLUNK_TOKEN` (token with permission to write saved searches).
    - Elastic: `KIBANA_URL` (e.g. `https://kibana:5601`), `KIBANA_API_KEY` (API key with Security rules write privileges).
-4. Optional environment variables: `DEPLOY_TARGET` (`splunk`, `elastic` or `all`; default `all`), `SPLUNK_APP` (default `search`), `KIBANA_SPACE` (default `default`). If you use only one SIEM, set `DEPLOY_TARGET` or the deploy fails on missing credentials.
+4. Optional environment variables: `DEPLOY_TARGET` (`splunk`, `elastic` or `all`; default `all`), `SPLUNK_APP` (default `search`), `KIBANA_SPACE` (default `default`). A SIEM with none of its secrets set is skipped; one with only some of them set fails the deploy.
 5. **Settings → Branches**: protect `main`. Require a PR review and the `Lint YAML`, `Validate rules`, `Unit-test rules` and `Convert to SIEM queries` checks.
 
 ## SIEM targets
