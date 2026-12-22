@@ -1,9 +1,9 @@
 # Detection-as-Code Pipeline
 
-Sigma rules in Git, tested on every pull request, compiled to 11 SIEM query targets
+Sigma rules in Git, tested on every pull request, compiled to 14 SIEM query targets
 (Splunk SPL/CIM, Elastic Lucene/EQL/ES|QL, Defender XDR, Sentinel ASIM and Entra sign-in KQL,
-CrowdStrike LogScale, Google SecOps UDM/YARA-L), and deployed to Splunk and Elastic through gated
-environments.
+CrowdStrike LogScale, Google SecOps UDM/YARA-L, plus AWS CloudTrail variants for Splunk, Sentinel
+and Elastic), and deployed to Splunk and Elastic through gated environments.
 
 A Claude Code subagent, `detection-engineer` (`.claude/agents/detection-engineer.md`), writes,
 translates and reviews detections using this tooling and the references in `docs/siem/`.
