@@ -49,13 +49,16 @@ def _parse_stanza(stanza: str) -> dict[str, str]:
 
 
 def deploy_splunk(rules: list[dict], dry_run: bool) -> int:
+    # Cloud rules compile to query files only, so they have no saved search to deploy.
+    rules = [r for r in rules if r["splunk"]["stanza"]]
     if dry_run:
         for r in rules:
             print(f"[dry-run] splunk upsert: {r['name']}")
         return 0
 
     base = _env("SPLUNK_URL").rstrip("/")
-    app = os.environ.get("SPLUNK_APP", "search")
+    # CI passes an unset optional variable as an empty string, hence `or` and not a default.
+    app = os.environ.get("SPLUNK_APP") or "search"
     session = requests.Session()
     session.headers["Authorization"] = f"Bearer {_env('SPLUNK_TOKEN')}"
     session.verify = _verify_tls()
@@ -94,7 +97,7 @@ def deploy_elastic(rules: list[dict], build_dir: Path, dry_run: bool) -> int:
         return 0
 
     base = _env("KIBANA_URL").rstrip("/")
-    space = os.environ.get("KIBANA_SPACE", "default")
+    space = os.environ.get("KIBANA_SPACE") or "default"
     prefix = "" if space == "default" else f"/s/{quote(space)}"
     resp = requests.post(
         f"{base}{prefix}/api/detection_engine/rules/_import",

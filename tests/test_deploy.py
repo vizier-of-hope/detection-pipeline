@@ -54,6 +54,21 @@ def fake_siem(monkeypatch):
     server.shutdown()
 
 
+def test_staging_deploy_with_unset_ci_variables(tmp_path, fake_siem, monkeypatch):
+    # CI passes unset optional variables as empty strings; they must fall back to the defaults.
+    monkeypatch.setenv("SPLUNK_APP", "")
+    monkeypatch.setenv("KIBANA_SPACE", "")
+    convert.main(["--out", str(tmp_path)])
+    rc = deploy.main(["--target", "all", "--min-status", "experimental", "--build-dir", str(tmp_path)])
+    assert rc == 0
+    assert {c[0].split("/saved/")[0] for c in fake_siem.calls} == {
+        "/servicesNS/nobody/search", "/api/detection_engine/rules/_import",
+    }
+    # Cloud rules have no Splunk saved search, so none may be sent without a query.
+    saved = [parse_qs(c[2]) for c in fake_siem.calls if "/saved/searches" in c[0]]
+    assert saved and all(form.get("search") for form in saved)
+
+
 def test_deploy_upserts_and_respects_status(tmp_path, fake_siem):
     convert.main(["--out", str(tmp_path)])
     rc = deploy.main(["--target", "all", "--min-status", "test", "--build-dir", str(tmp_path)])
