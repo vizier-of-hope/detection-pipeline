@@ -25,6 +25,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -47,6 +48,9 @@ COPY_IGNORE = shutil.ignore_patterns(".git", ".venv", "build", "reports", ".pyte
 SNAPSHOT_SKIP_DIRS = {".venv", "build", "reports", ".pytest_cache", "__pycache__", ".git"}
 VENV_PY = REPO / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 AUTH_ERROR = re.compile(r"not logged in|please run /login|invalid api key", re.IGNORECASE)
+# Plan usage limits: every later case would fail the same way within seconds, burning nothing
+# useful, so stop and say when to resume.
+LIMIT_ERROR = re.compile(r"hit your (session|usage|weekly) limit|usage limit reached|rate limit", re.IGNORECASE)
 
 
 # --------------------------------------------------------------------------- workspace
@@ -83,7 +87,20 @@ def remove_workspace(work: Path) -> None:
             os.rmdir(link)  # Windows directory junction
     if os.path.lexists(link):
         raise RuntimeError(f"refusing to delete {work}: could not remove venv link")
-    shutil.rmtree(work.parent, ignore_errors=True)
+
+    def clear_readonly_and_retry(func, path, _exc):
+        # Windows refuses to delete read-only files (git objects, some tool caches).
+        os.chmod(path, stat.S_IWRITE)
+        func(path)
+
+    for attempt in range(3):
+        try:
+            shutil.rmtree(work.parent, onexc=clear_readonly_and_retry)
+            return
+        except OSError:
+            time.sleep(1 + attempt)  # a just-exited child process may still hold a file open
+    if work.parent.exists():
+        print(f"  warning: could not fully delete workspace {work.parent}; remove it by hand")
 
 
 def snapshot(work: Path) -> dict[str, str]:
@@ -364,8 +381,14 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  [{mark}] {c['check']}" + (f"  ({c['detail'][:300]})" if c["detail"] and not c["ok"] else ""))
         print(f"  -> {'PASSED' if result['passed'] else 'FAILED'} in {result['seconds']}s")
         results.append(result)
-        if AUTH_ERROR.search(result["final_answer"] + result["stderr_tail"]):
+        blob = result["final_answer"] + result["stderr_tail"]
+        if AUTH_ERROR.search(blob):
             print("\nclaude is not signed in: run `claude` once, use /login, then re-run. Stopping.")
+            break
+        if LIMIT_ERROR.search(blob):
+            rerun = [result["id"]] + [c["id"] for c in cases[len(results):]]
+            print(f"\nHit the Claude plan usage limit ({result['final_answer'][:120]}). Stopping.\n"
+                  f"Re-run these after it resets: --case {' --case '.join(rerun)}")
             break
 
     args.results.mkdir(parents=True, exist_ok=True)
