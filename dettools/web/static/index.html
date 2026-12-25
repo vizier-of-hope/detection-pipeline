@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Detection Workbench</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Mono:wght@400;600&family=Atkinson+Hyperlegible+Next:wght@400;600;750&display=swap">
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <div class="shell">
+    <nav class="rail" aria-label="Tools">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span class="brand-name">Detection<br>workbench</span>
+      </div>
+      <ul>
+        <li><a href="#coverage" data-view="coverage">Coverage</a></li>
+        <li><a href="#workbench" data-view="workbench">Workbench</a></li>
+        <li><a href="#fieldmap" data-view="fieldmap">Field map</a></li>
+        <li><a href="#agents" data-view="agents">Agent tests</a></li>
+        <li><a href="#gates" data-view="gates">Gates</a></li>
+      </ul>
+      <p class="rail-foot">Local only. Reads this repo; never deploys.</p>
+    </nav>
+
+    <main id="main" tabindex="-1">
+      <!-- Coverage -->
+      <section id="view-coverage" class="view" aria-labelledby="h-coverage">
+        <header class="view-head">
+          <h1 id="h-coverage">Which SIEMs each rule reaches</h1>
+          <p class="lede" id="coverage-summary">Compiling every rule for every target…</p>
+        </header>
+        <div class="matrix-tools">
+          <label class="search">
+            <span class="sr-only">Filter rules</span>
+            <input id="rule-filter" type="search" placeholder="Filter by title, tag or logsource">
+          </label>
+          <ul class="legend" aria-label="Legend">
+            <li><span class="cell ok" aria-hidden="true">✓</span> Converts</li>
+            <li><span class="cell gap" aria-hidden="true">!</span> Gap, with reason</li>
+            <li><span class="cell na" aria-hidden="true"></span> Not this logsource</li>
+            <li><span class="req-dot" aria-hidden="true"></span> Required target</li>
+          </ul>
+        </div>
+        <div class="matrix-wrap" id="matrix-wrap">
+          <table class="matrix" id="matrix"></table>
+        </div>
+      </section>
+
+      <!-- Workbench -->
+      <section id="view-workbench" class="view" aria-labelledby="h-workbench" hidden>
+        <header class="view-head">
+          <h1 id="h-workbench">Draft a rule, see every SIEM's query</h1>
+          <p class="lede">Edits compile as you type. Nothing is saved to the repo.</p>
+        </header>
+        <div class="bench">
+          <div class="pane editor-pane">
+            <div class="pane-bar">
+              <label for="load-rule">Start from</label>
+              <select id="load-rule">
+                <option value="">Choose a rule…</option>
+                <option value="__blank">Blank template</option>
+              </select>
+            </div>
+            <textarea id="draft" class="code" spellcheck="false" aria-label="Sigma rule YAML"></textarea>
+            <p class="status-line" id="draft-status" role="status"></p>
+          </div>
+          <div class="pane out-pane">
+            <div class="tabs" role="tablist" aria-label="Output">
+              <button role="tab" id="tab-queries" aria-selected="true" aria-controls="panel-queries">Queries</button>
+              <button role="tab" id="tab-events" aria-selected="false" aria-controls="panel-events" tabindex="-1">Test events</button>
+            </div>
+            <div id="panel-queries" role="tabpanel" aria-labelledby="tab-queries" class="tabpanel">
+              <div id="query-list" class="query-list"></div>
+            </div>
+            <div id="panel-events" role="tabpanel" aria-labelledby="tab-events" class="tabpanel" hidden>
+              <p class="hint">Events use Sigma field names. A YAML list of mappings, or of <code>{name, event}</code> cases.</p>
+              <textarea id="events" class="code events" spellcheck="false" aria-label="Events YAML"></textarea>
+              <button id="run-events" class="btn primary">Test events</button>
+              <ol id="event-results" class="event-results"></ol>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Field map -->
+      <section id="view-fieldmap" class="view" aria-labelledby="h-fieldmap" hidden>
+        <header class="view-head">
+          <h1 id="h-fieldmap">What each Sigma field becomes</h1>
+          <p class="lede">Read live from the pinned pipelines. A dash means that SIEM can't express the field, so a rule using it will be a gap there.</p>
+        </header>
+        <div class="pane-bar">
+          <label for="fm-logsource">Logsource</label>
+          <select id="fm-logsource"></select>
+        </div>
+        <div class="matrix-wrap"><table class="fieldmap" id="fieldmap"></table></div>
+      </section>
+
+      <!-- Agent tests -->
+      <section id="view-agents" class="view" aria-labelledby="h-agents" hidden>
+        <header class="view-head">
+          <h1 id="h-agents">Agent test runs</h1>
+          <p class="lede">Results written by <code>agent-tests/run.py</code>. Runs cost model usage, so they're started from a terminal, not here.</p>
+        </header>
+        <div class="agents">
+          <ol id="run-list" class="run-list" aria-label="Runs"></ol>
+          <div id="run-detail" class="run-detail"></div>
+        </div>
+      </section>
+
+      <!-- Gates -->
+      <section id="view-gates" class="view" aria-labelledby="h-gates" hidden>
+        <header class="view-head">
+          <h1 id="h-gates">Run the CI gates locally</h1>
+          <p class="lede">Lint, Sigma spec check, team policy and unit tests, in CI order. Stops at the first failure, like CI.</p>
+        </header>
+        <button id="run-gates" class="btn primary">Run gates</button>
+        <ol id="gate-steps" class="gate-steps"></ol>
+      </section>
+    </main>
+
+    <aside id="drawer" class="drawer" aria-labelledby="drawer-title" hidden>
+      <div class="drawer-head">
+        <h2 id="drawer-title"></h2>
+        <button id="drawer-close" class="btn ghost" aria-label="Close rule details">Close</button>
+      </div>
+      <div id="drawer-body" class="drawer-body"></div>
+    </aside>
+  </div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

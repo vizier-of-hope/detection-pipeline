@@ -28,6 +28,7 @@ merge to main ──► same gates ──► deploy-staging (all rules) ──�
 | `dettools/translate.py` | Translate one rule (file or stdin) to every target: `python -m dettools.translate rule.yml [--json]` |
 | `dettools/scaffold.py` | Create a policy-compliant rule + fixture pair with a fresh UUID |
 | `dettools/fieldmap.py` | Regenerates `docs/siem/field-mappings.md` from the pipelines |
+| `dettools/web/` | Local web GUI: `python -m dettools.web` (see "Web GUI") |
 | `docs/siem/` | Per-language references, field mappings, review checklist |
 | `.claude/agents/detection-engineer.md` | The detection engineering agent |
 | `dettools/deploy.py` | Upserts Splunk saved searches (REST) and imports Kibana detection rules |
@@ -69,6 +70,25 @@ python -m dettools.deploy --target all --dry-run
 ```
 
 Optional: `pip install pre-commit && pre-commit install` runs the same gates on every commit.
+
+## Web GUI
+
+```bash
+python -m dettools.web            # opens http://127.0.0.1:8765/ ; --port N, --no-browser
+```
+
+A local workbench on top of the same code the CLI and CI use (`dettools/web/`, stdlib only):
+
+- **Coverage**: rule × SIEM matrix (converts / gap with reason / not this logsource) and fixture
+  results. Click a rule for every compiled query, its gaps and caveats, and its test events.
+- **Workbench**: edit a Sigma draft and see every target's query compile as you type; test it
+  against pasted events with the offline evaluator. Nothing is written to the repo.
+- **Field map**: what each Sigma field becomes per SIEM, probed live from the pipelines.
+- **Agent tests**: browse `agent-tests/results/` runs (runs themselves start from a terminal).
+- **Gates**: run lint, spec check, policy and pytest in CI order.
+
+It listens on 127.0.0.1 only, rejects foreign `Host`/`Origin` headers and non-JSON POSTs, and
+never deploys.
 
 ## Adding a rule
 

@@ -11,6 +11,8 @@ translating SIEM queries, reviews, coverage) delegate to the `detection-engineer
   `python -m dettools.fieldmap` and `pytest`.
 - Never run `dettools.deploy` without `--dry-run` unless the user asks for a deploy.
 - Keep LF line endings (yamllint enforces it on YAML).
+- Web GUI: `python -m dettools.web` (`dettools/web/`, stdlib server + vanilla JS, tests in
+  `tests/test_web.py`). It must reuse `dettools.targets`/`evaluator`, never duplicate them.
 
 ## Agent tests
 
