@@ -17,10 +17,11 @@ import sys
 from sigma.rule import SigmaRule
 
 from dettools.common import REPO_ROOT
-from dettools.targets import TARGETS, backend_for, join_queries
+from dettools.targets import TARGETS, backend_for, endpoint_logsource, join_queries
 
 DOC = REPO_ROOT / "docs" / "siem" / "field-mappings.md"
 PROBE = "zzprobe"
+ENDPOINT_PRODUCTS = {"windows", "linux", "macos"}
 
 # logsource -> Sigma fields worth knowing for that telemetry
 LOGSOURCES: dict[str, tuple[dict, list[str]]] = {
@@ -80,8 +81,22 @@ def _leaf_items(detection):
             yield item
 
 
+def covers(target_key: str, logsource: dict) -> bool:
+    """Whether a target is meant for this logsource.
+
+    Needed because a sign-in or CloudTrail pipeline passes an endpoint field through unchanged,
+    which would look like support for it.
+    """
+    applies_to = TARGETS[target_key].applies_to
+    if applies_to is endpoint_logsource:
+        return logsource.get("product") in ENDPOINT_PRODUCTS
+    return applies_to(_probe(logsource, "any"))
+
+
 def mapped_fields(target_key: str, logsource: dict, field: str) -> tuple[list[str] | None, str]:
     """Return (mapped field names, compiled query) or (None, error)."""
+    if not covers(target_key, logsource):
+        return None, "this target covers a different logsource"
     target = TARGETS[target_key]
     rule = copy.deepcopy(_probe(logsource, field))
     try:
