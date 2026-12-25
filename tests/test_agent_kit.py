@@ -199,3 +199,18 @@ def test_workspace_cleanup_never_touches_the_real_venv():
     runner.remove_workspace(work)
     assert not work.parent.exists()
     assert runner.VENV_PY.exists(), "real venv was damaged by cleanup"
+
+
+@pytest.mark.parametrize("completed, answer, stderr, expected", [
+    (False, "You've hit your session limit, resets 12:40am", "", "limit"),
+    (False, "", "Claude usage limit reached", "limit"),
+    (False, "Not logged in. Please run /login", "", "auth"),
+    (False, "timed out", "", None),
+    # a finished answer may talk about these things without having hit them
+    (True, "Rules of engagement: agree a rate limit for scans.", "", None),
+    (True, "Users who are not logged in see the sign-in page.", "", None),
+])
+def test_a_run_only_stops_early_when_it_really_hit_a_limit(completed, answer, stderr, expected):
+    runner = _load_runner()
+    result = {"checks": [{"check": runner.RUN_COMPLETED, "ok": completed}], "final_answer": answer, "stderr_tail": stderr}
+    assert runner.stop_reason(result) == expected

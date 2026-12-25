@@ -47,6 +47,7 @@ PLANT_DIR = KIT / "fixtures" / "plant"
 COPY_IGNORE = shutil.ignore_patterns(".git", ".venv", "build", "reports", ".pytest_cache", "__pycache__", "results")
 SNAPSHOT_SKIP_DIRS = {".venv", "build", "reports", ".pytest_cache", "__pycache__", ".git"}
 VENV_PY = REPO / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+RUN_COMPLETED = "claude run completed"
 AUTH_ERROR = re.compile(r"not logged in|please run /login|invalid api key", re.IGNORECASE)
 # Plan usage limits: every later case would fail the same way within seconds, burning nothing
 # useful, so stop and say when to resume.
@@ -228,7 +229,7 @@ def run_checks(case: dict, t: Transcript, work: Path, changes: dict[str, list[st
     def add(name: str, ok: bool, detail: str = "") -> None:
         results.append((name, ok, detail))
 
-    add("claude run completed", not t.is_error and bool(t.final),
+    add(RUN_COMPLETED, not t.is_error and bool(t.final),
         t.final[:300] if t.is_error else ("" if t.final else f"no final result ({t.raw_lines} stream events)"))
 
     if "delegated_to" in checks:
@@ -341,6 +342,19 @@ def run_case(case: dict, claude: list[str], model: str | None, keep: bool) -> di
     }
 
 
+def stop_reason(result: dict) -> str | None:
+    """"auth" or "limit" when every later case would fail the same way, else None.
+
+    Only a run that did not complete counts: a finished answer may well discuss rate limits.
+    """
+    if any(c["check"] == RUN_COMPLETED and c["ok"] for c in result["checks"]):
+        return None
+    text = result["final_answer"] + result["stderr_tail"]
+    if AUTH_ERROR.search(text):
+        return "auth"
+    return "limit" if LIMIT_ERROR.search(text) else None
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--cases", type=Path, default=KIT / "cases.yml")
@@ -381,11 +395,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  [{mark}] {c['check']}" + (f"  ({c['detail'][:300]})" if c["detail"] and not c["ok"] else ""))
         print(f"  -> {'PASSED' if result['passed'] else 'FAILED'} in {result['seconds']}s")
         results.append(result)
-        blob = result["final_answer"] + result["stderr_tail"]
-        if AUTH_ERROR.search(blob):
+        reason = stop_reason(result)
+        if reason == "auth":
             print("\nclaude is not signed in: run `claude` once, use /login, then re-run. Stopping.")
             break
-        if LIMIT_ERROR.search(blob):
+        if reason == "limit":
             rerun = [result["id"]] + [c["id"] for c in cases[len(results):]]
             print(f"\nHit the Claude plan usage limit ({result['final_answer'][:120]}). Stopping.\n"
                   f"Re-run these after it resets: --case {' --case '.join(rerun)}")
