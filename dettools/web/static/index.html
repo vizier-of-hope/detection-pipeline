@@ -4,9 +4,6 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Detection Workbench</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Mono:wght@400;600&family=Atkinson+Hyperlegible+Next:wght@400;600;750&display=swap">
   <link rel="stylesheet" href="/app.css">
   <script src="/app.js" defer></script>
 </head>
@@ -50,6 +47,7 @@
         <div class="matrix-wrap" id="matrix-wrap">
           <table class="matrix" id="matrix"></table>
         </div>
+        <p id="no-rules" class="hint" role="status"></p>
       </section>
 
       <!-- Workbench -->
@@ -66,6 +64,7 @@
                 <option value="">Choose a rule…</option>
                 <option value="__blank">Blank template</option>
               </select>
+              <button id="restore-draft" class="btn small" hidden>Restore my draft</button>
             </div>
             <textarea id="draft" class="code" spellcheck="false" aria-label="Sigma rule YAML"></textarea>
             <p class="status-line" id="draft-status" role="status"></p>
@@ -76,10 +75,11 @@
               <button role="tab" id="tab-events" aria-selected="false" aria-controls="panel-events" tabindex="-1">Test events</button>
             </div>
             <div id="panel-queries" role="tabpanel" aria-labelledby="tab-queries" class="tabpanel">
+              <p id="stale-note" class="stale-note" hidden>These queries are from your last valid draft.</p>
               <div id="query-list" class="query-list"></div>
             </div>
             <div id="panel-events" role="tabpanel" aria-labelledby="tab-events" class="tabpanel" hidden>
-              <p class="hint">Events use Sigma field names. A YAML list of mappings, or of <code>{name, event}</code> cases.</p>
+              <p class="hint">Events use Sigma field names. Paste a YAML list of events, a list of <code>{name, event}</code> cases, or a whole file from <code>tests/events</code>.</p>
               <textarea id="events" class="code events" spellcheck="false" aria-label="Events YAML"></textarea>
               <button id="run-events" class="btn primary">Test events</button>
               <ol id="event-results" class="event-results"></ol>
@@ -99,6 +99,7 @@
           <select id="fm-logsource"></select>
         </div>
         <div class="matrix-wrap"><table class="fieldmap" id="fieldmap"></table></div>
+        <p id="fm-note" class="hint"></p>
       </section>
 
       <!-- Agent tests -->

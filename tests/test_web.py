@@ -2,7 +2,11 @@
 
 import http.client
 import json
+import re
+import shutil
+import subprocess
 import threading
+from pathlib import Path
 
 import pytest
 
@@ -39,7 +43,10 @@ def request(port, method, path, body=None, headers=None):
 def test_static_pages_are_served_with_a_strict_csp(port):
     status, html, resp = request(port, "GET", "/")
     assert status == 200 and "Detection Workbench" in html
-    assert "default-src 'self'" in resp.getheader("Content-Security-Policy")
+    csp = resp.getheader("Content-Security-Policy")
+    assert "default-src 'self'" in csp
+    # "Local only": the page may not load anything, fonts included, from another host
+    assert "http" not in csp and not re.search(r"""(?:href|src)=["'](?:https?:)?//""", html)
     for path in ("/app.js", "/app.css"):
         assert request(port, "GET", path)[0] == 200
 
@@ -121,3 +128,73 @@ def test_agent_runs_lists_only_well_formed_result_files(port, tmp_path, monkeypa
     monkeypatch.setattr(web, "RESULTS_DIR", tmp_path)
     status, runs, _ = request(port, "GET", "/api/agent-runs")
     assert status == 200 and runs == [{"file": "20261018-101500.json", "passed": 1, "total": 2}]
+
+
+def certutil_rule():
+    return next(r for r in load_rules() if r.stem == "proc_creation_win_certutil_download")
+
+
+def evaluate(port, events):
+    return request(port, "POST", "/api/evaluate",
+                   {"yaml": certutil_rule().path.read_text(encoding="utf-8"), "events": events})
+
+
+@pytest.mark.parametrize("value", ["2026-12-25", "2026-12-25 10:00:00", "2026-12-25T10:00:00Z", "2026-13-45"])
+def test_unquoted_timestamps_in_events_stay_as_written(port, value):
+    # YAML turns these into date objects, or fails on the last one. A log only has the text.
+    status, res, _ = evaluate(port, f"- UtcTime: {value}\n")
+    assert status == 200 and res["ok"]
+    assert res["results"][0]["event"] == {"UtcTime": value}
+
+
+def test_evaluate_accepts_a_whole_fixture_file(port):
+    fixture = certutil_rule().fixture_path.read_text(encoding="utf-8")
+    status, res, _ = evaluate(port, fixture)
+    assert status == 200 and res["ok"]
+    assert {r["kind"] for r in res["results"]} == {"true_positive", "true_negative"}
+    assert all(r["passed"] for r in res["results"])
+    # swapped around, every expectation is wrong and the results say so
+    swapped = fixture.replace("true_positives:", "x:").replace("true_negatives:", "true_positives:").replace("x:", "true_negatives:")
+    assert not any(r["passed"] for r in evaluate(port, swapped)[1]["results"])
+
+
+@pytest.mark.parametrize("events", ["true_positives: 5", "true_positives: {name: a}"])
+def test_a_malformed_fixture_is_explained(port, events):
+    status, res, _ = evaluate(port, events)
+    assert status == 200 and not res["ok"] and "true_positives must be a list" in res["error"]
+
+
+def test_a_fixture_entry_that_is_not_an_event_fails(port):
+    status, res, _ = evaluate(port, "true_negatives: [just text]")
+    assert status == 200 and res["results"][0]["outcome"] == "invalid" and not res["results"][0].get("passed")
+
+
+@pytest.mark.parametrize("length", ["abc", "-1"])
+def test_bad_content_length_is_refused(port, length):
+    assert request(port, "POST", "/api/translate", {}, headers={"Content-Length": length})[0] == 400
+
+
+def test_unexpected_errors_are_reported_not_dropped(port, monkeypatch):
+    def broken():
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(web, "overview", broken)
+    status, res, _ = request(port, "GET", "/api/overview")
+    assert status == 500 and "boom" in res["error"]
+
+
+def test_field_map_only_lists_targets_that_cover_the_logsource(port):
+    status, data, _ = request(port, "GET", "/api/fieldmap")
+    assert status == 200
+    other = {"sentinel_signin", "splunk_cloudtrail", "sentinel_cloudtrail", "elastic_cloudtrail"}
+    for ls in data["logsources"]:
+        assert set(ls["targets"]) == set(TARGETS) - other, ls["title"]
+        assert all(list(row["cells"]) == ls["targets"] for row in ls["rows"])
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node is not installed")
+def test_browser_code():
+    script = Path(__file__).parent / "web" / "app.test.mjs"
+    proc = subprocess.run([shutil.which("node"), "--test", str(script)], capture_output=True,
+                          text=True, encoding="utf-8", errors="replace", timeout=120)
+    assert proc.returncode == 0, proc.stdout + proc.stderr

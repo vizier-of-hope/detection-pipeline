@@ -105,6 +105,7 @@ window.addEventListener("hashchange", () => show(location.hash.slice(1)));
 // ------------------------------------------------------------------ coverage
 
 let overviewData = null;
+let matrixGroups = [];  // [{ head, rows }], one per product, for the filter
 
 async function getOverview() {
   if (!overviewData) overviewData = await api("/api/overview");
@@ -145,6 +146,7 @@ function renderMatrix(data) {
   table.append(el("thead", {}, vendorRow, langRow));
 
   const body = el("tbody");
+  matrixGroups = [];
   const byProduct = new Map();
   for (const r of data.rules) {
     const product = r.logsource.split(" / ")[0] || "other";
@@ -153,9 +155,11 @@ function renderMatrix(data) {
   }
   for (const [product, rules] of byProduct) {
     const name = PRODUCT_NAMES[product] || `${product[0].toUpperCase()}${product.slice(1)}`;
-    body.append(el("tr", { class: "group" }, el("th", { colspan: flat.length + 1, scope: "rowgroup" },
-      `${name} (${rules.length})`)));
-    for (const r of rules) body.append(ruleRow(r, flat));
+    const head = el("tr", { class: "group" }, el("th", { colspan: flat.length + 1, scope: "rowgroup" },
+      `${name} (${rules.length})`));
+    const rows = rules.map((r) => ruleRow(r, flat));
+    matrixGroups.push({ head, rows });
+    body.append(head, ...rows);
   }
   table.append(body);
 }
@@ -180,7 +184,14 @@ function ruleRow(r, targets) {
 
 $("#rule-filter").addEventListener("input", (e) => {
   const q = e.target.value.trim().toLowerCase();
-  document.querySelectorAll("#matrix tr.rule").forEach((tr) => { tr.hidden = q && !tr.dataset.search.includes(q); });
+  let shown = 0;
+  for (const { head, rows } of matrixGroups) {
+    for (const tr of rows) tr.hidden = q !== "" && !tr.dataset.search.includes(q);
+    const visible = rows.filter((tr) => !tr.hidden).length;
+    head.hidden = visible === 0;
+    shown += visible;
+  }
+  $("#no-rules").textContent = shown || !matrixGroups.length ? "" : `No rules match "${e.target.value.trim()}".`;
 });
 
 // ------------------------------------------------------------------ drawer
@@ -214,6 +225,13 @@ function closeDrawer() {
 $("#drawer-close").addEventListener("click", closeDrawer);
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#drawer").hidden) closeDrawer(); });
 
+// A test event with a known right answer: from the repo's fixtures, or pasted in the workbench.
+function caseRow(c) {
+  const got = c.passed ? "" : ` (got ${c.outcome.replace("_", " ")}${c.detail ? `: ${c.detail}` : ""})`;
+  return el("li", {}, cell(c.passed ? "ok" : "gap", c.passed ? "passes" : "fails"),
+    el("span", {}, `${c.kind === "true_positive" ? "Should match" : "Should not match"}: ${c.name}${got}`));
+}
+
 function ruleDetail(d, targets) {
   const parts = [];
   parts.push(el("div", {},
@@ -224,10 +242,7 @@ function ruleDetail(d, targets) {
       el("button", { class: "btn small", onclick: () => copy(d.yaml, "rule YAML") }, "Copy rule YAML"))));
 
   const cases = d.cases.length
-    ? el("ul", { class: "cases" }, d.cases.map((c) => el("li", {},
-        cell(c.passed ? "ok" : "gap", c.passed ? "passes" : "fails"),
-        el("span", {}, `${c.kind === "true_positive" ? "Should match" : "Should not match"}: ${c.name}`,
-          c.passed ? "" : ` (got ${c.outcome.replace("_", " ")})`))))
+    ? el("ul", { class: "cases" }, d.cases.map(caseRow))
     : el("p", { class: "meta" }, `No fixture at ${d.fixture_path}.`);
   parts.push(el("section", {}, el("h3", {}, "Test events"), cases));
 
@@ -294,12 +309,73 @@ const EVENTS_TEMPLATE = `- name: encoded command
 
 let translateTimer = null, translateSeq = 0;
 
+// Loading a rule replaces the editor's text. Anything you typed is kept first, so it can come back.
+const MAX_KEPT = 10;
+let loadedText = "";  // what the workbench last put in the editor
+let keptDrafts = [];  // your own drafts that were replaced, newest last
+
+const isEdited = () => $("#draft").value.trim() !== "" && $("#draft").value !== loadedText;
+
+function setKept(drafts) {
+  keptDrafts = drafts.slice(-MAX_KEPT);
+  store.set("kept-drafts", JSON.stringify(keptDrafts));
+  const btn = $("#restore-draft");
+  btn.hidden = !keptDrafts.length;
+  btn.textContent = keptDrafts.length > 1 ? `Restore my draft (${keptDrafts.length})` : "Restore my draft";
+}
+
+function readKept() {
+  try {
+    const saved = JSON.parse(store.get("kept-drafts"));
+    return Array.isArray(saved) ? saved.filter((d) => typeof d === "string") : [];
+  } catch { return []; }
+}
+
+function draftChanged() {
+  store.set("draft", $("#draft").value);
+  $("#event-results").replaceChildren();  // they belong to the previous text
+}
+
+function replaceDraft(text) {
+  if (isEdited()) setKept([...keptDrafts, $("#draft").value]);
+  $("#draft").value = text;
+  loadedText = $("#draft").value;  // read back, because the browser normalises line endings
+  store.set("loaded", loadedText);
+  draftChanged();
+  translate();
+}
+
+// Brings back the newest kept draft. If the editor holds edits too, they join the queue, so
+// pressing the button again goes through every draft and none is lost.
+function restoreDraft() {
+  const mine = keptDrafts.at(-1);
+  if (mine === undefined) return;
+  const rest = keptDrafts.slice(0, -1);
+  setKept(isEdited() ? [$("#draft").value, ...rest] : rest);
+  $("#draft").value = mine;
+  draftChanged();
+  translate();
+  $("#draft").focus();
+}
+
+// Old queries stay visible while you fix a typo, but dimmed and impossible to copy.
+function markStale(on) {
+  const list = $("#query-list");
+  const stale = on && list.children.length > 0;
+  list.inert = stale;
+  list.classList.toggle("stale", stale);
+  $("#stale-note").hidden = !stale;
+}
+
 async function initWorkbench() {
   const draft = $("#draft"), events = $("#events");
   draft.value = store.get("draft") || TEMPLATE;
   events.value = store.get("events") || EVENTS_TEMPLATE;
-  draft.addEventListener("input", () => { store.set("draft", draft.value); scheduleTranslate(); });
-  events.addEventListener("input", () => store.set("events", events.value));
+  loadedText = store.get("loaded") ?? TEMPLATE;
+  setKept(readKept());
+  draft.addEventListener("input", () => { draftChanged(); scheduleTranslate(); });
+  events.addEventListener("input", () => { store.set("events", events.value); $("#event-results").replaceChildren(); });
+  $("#restore-draft").addEventListener("click", restoreDraft);
   draft.addEventListener("keydown", (e) => {
     if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey) {  // two-space indent; Esc then Tab leaves the editor
       if (draft.dataset.escaped) { delete draft.dataset.escaped; return; }
@@ -313,9 +389,12 @@ async function initWorkbench() {
     const choice = e.target.value;
     e.target.value = "";  // the editor is the source of truth once you start typing
     if (!choice) return;
-    if (choice === "__blank") { setDraft(TEMPLATE); return; }
-    const d = await api(`/api/rule?id=${encodeURIComponent(choice)}`);
-    setDraft(d.yaml);
+    if (choice === "__blank") { replaceDraft(TEMPLATE); return; }
+    try {
+      replaceDraft((await api(`/api/rule?id=${encodeURIComponent(choice)}`)).yaml);
+    } catch (err) {
+      toast(`Couldn't load that rule: ${err.message}`);
+    }
   });
   try {
     const ov = await getOverview();
@@ -324,17 +403,11 @@ async function initWorkbench() {
   translate();
 }
 
-function setDraft(text) {
-  $("#draft").value = text;
-  store.set("draft", text);
-  translate();
-}
-
 function openInWorkbench(yamlText) {
   closeDrawer();
+  show("workbench");  // sets the editor up first, so a draft saved earlier is kept too
   location.hash = "#workbench";
-  if (loaded.has("workbench")) setDraft(yamlText);
-  else store.set("draft", yamlText);
+  replaceDraft(yamlText);
 }
 
 function scheduleTranslate() {
@@ -352,6 +425,7 @@ async function translate() {
     if (!res.ok) {
       status.textContent = `Not valid Sigma yet: ${res.error}`;
       status.classList.add("err");
+      markStale(true);
       return;
     }
     const qs = res.queries, counts = { ok: 0, gap: 0, na: 0 };
@@ -364,11 +438,13 @@ async function translate() {
     const others = ts.filter((t) => qs[t.key].status === "na");
     $("#query-list").replaceChildren(
       ...applicable.map((t) => queryBlock(t, qs[t.key], true)),
-      others.length ? el("p", { class: "caveat" }, `Not compiled for this logsource: ${others.map((t) => `${t.siem} ${t.language}`).join(", ")}.`) : null);
+      ...(others.length ? [el("p", { class: "caveat" }, `Not compiled for this logsource: ${others.map((t) => `${t.siem} ${t.language}`).join(", ")}.`)] : []));
+    markStale(false);
   } catch (err) {
     if (seq !== translateSeq) return;
-    status.textContent = `Couldn't reach the local server: ${err.message}`;
+    status.textContent = `Couldn't compile the draft: ${err.message}`;
     status.classList.add("err");
+    markStale(true);
   }
 }
 
@@ -379,6 +455,7 @@ async function runEvents() {
     const res = await api("/api/evaluate", { yaml: $("#draft").value, events: $("#events").value });
     if (!res.ok) { list.replaceChildren(el("li", {}, cell("gap", "error"), res.error)); return; }
     list.replaceChildren(...res.results.map((r) => {
+      if (r.kind) return caseRow(r);
       const status = r.outcome === "match" ? "ok" : r.outcome === "no_match" ? "na" : "gap";
       const words = { match: "Matches", no_match: "No match", unsupported: "Can't evaluate offline", invalid: "Invalid event" }[r.outcome];
       return el("li", {}, cell(status, words), el("span", {}, el("strong", {}, words), `: ${r.name}`, r.detail ? ` (${r.detail})` : ""));
@@ -419,16 +496,20 @@ async function loadFieldMap() {
     sel.replaceChildren(...data.logsources.map((l, i) => el("option", { value: i }, l.title)));
     const render = () => {
       const ls = data.logsources[Number(sel.value) || 0];
+      const targets = data.targets.filter((t) => ls.targets.includes(t.key));
+      const others = data.targets.filter((t) => !ls.targets.includes(t.key));
       const head = el("tr", {}, el("th", { scope: "col" }, "Sigma field"),
-        data.targets.map((t) => el("th", { scope: "col", title: t.siem }, `${vendorOf(t)} ${shortLabel(t)}`)));
+        targets.map((t) => el("th", { scope: "col", title: t.siem }, `${vendorOf(t)} ${shortLabel(t)}`)));
       const rows = ls.rows.map((r) => el("tr", {}, el("th", { scope: "row" }, r.field),
-        data.targets.map((t) => {
+        targets.map((t) => {
           const names = r.cells[t.key];
           return names
             ? el("td", {}, names.map((n, i) => [i ? ", " : "", el("code", {}, n)]))
             : el("td", { class: "none", "aria-label": "not supported" }, "–");
         })));
       table.replaceChildren(el("thead", {}, head), el("tbody", {}, rows));
+      $("#fm-note").textContent = others.length
+        ? `Not shown, because they cover other logsources: ${others.map((t) => `${t.siem} ${t.language}`).join(", ")}.` : "";
     };
     sel.addEventListener("change", render);
     render();

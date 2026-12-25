@@ -82,13 +82,14 @@ A local workbench on top of the same code the CLI and CI use (`dettools/web/`, s
 - **Coverage**: rule × SIEM matrix (converts / gap with reason / not this logsource) and fixture
   results. Click a rule for every compiled query, its gaps and caveats, and its test events.
 - **Workbench**: edit a Sigma draft and see every target's query compile as you type; test it
-  against pasted events with the offline evaluator. Nothing is written to the repo.
+  against pasted events, or a whole file from `tests/events`, with the offline evaluator. Loading a
+  rule keeps your own draft. Nothing is written to the repo.
 - **Field map**: what each Sigma field becomes per SIEM, probed live from the pipelines.
 - **Agent tests**: browse `agent-tests/results/` runs (runs themselves start from a terminal).
 - **Gates**: run lint, spec check, policy and pytest in CI order.
 
-It listens on 127.0.0.1 only, rejects foreign `Host`/`Origin` headers and non-JSON POSTs, and
-never deploys.
+It listens on 127.0.0.1 only, loads nothing from other hosts, rejects foreign `Host`/`Origin`
+headers and non-JSON POSTs, and never deploys.
 
 ## Adding a rule
 

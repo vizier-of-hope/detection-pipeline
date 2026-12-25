@@ -109,6 +109,7 @@ h2 { font-size: var(--t-lg); line-height: 1.2; font-weight: 750; margin: 0; }
 h3 { font-size: var(--t-md); font-weight: 600; margin: 0 0 8px; }
 .lede { margin: 0; color: var(--ink-soft); }
 .hint { color: var(--ink-soft); font-size: var(--t-sm); margin: 0 0 8px; }
+.matrix-wrap + .hint { margin: 10px 0 0; }
 
 /* ---------------------------------------------------------------- controls */
 .btn {
@@ -128,6 +129,8 @@ select, input[type="search"] {
 .pane-bar { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; min-width: 0; }
 .pane-bar label { color: var(--ink-soft); font-weight: 600; white-space: nowrap; }
 .pane-bar select { flex: 0 1 auto; min-width: 0; max-width: 100%; text-overflow: ellipsis; }
+#load-rule { flex: 1 1 0; }
+#restore-draft { flex: none; }
 
 /* ---------------------------------------------------------------- coverage matrix (the bold element) */
 .matrix-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; margin-bottom: 14px; }
@@ -148,10 +151,10 @@ select, input[type="search"] {
 .matrix .lang-row th.first-col, .matrix .vendor-row th.first-col { border-left: 0; }
 .lang-label {
   display: block; writing-mode: vertical-rl; transform: rotate(180deg);
-  padding: 8px 0 8px; margin: 0 auto; font-size: var(--t-sm); font-weight: 600; white-space: nowrap; height: 132px;
+  padding: 8px 0 20px; margin: 0 auto; font-size: var(--t-sm); font-weight: 600; white-space: nowrap; min-height: 132px;
 }
 .req-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--ink); }
-.lang-row .req-dot { margin: 0 auto 8px; display: block; }
+.lang-row .req-dot { position: absolute; top: 4px; left: calc(50% - 3px); }
 .matrix th.first-col, .matrix td.first-col {
   position: sticky; left: 0; z-index: 1; background: var(--surface);
   text-align: left; border-right: 1px solid var(--line); min-width: 300px; max-width: 360px;
@@ -233,6 +236,8 @@ textarea.events { min-height: 220px; }
 }
 .tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--select); }
 .query-list { display: grid; gap: 8px; }
+.query-list.stale { opacity: 0.45; }
+.stale-note { margin: 0 0 10px; padding: 8px 10px; background: var(--gap-bg); border-left: 3px solid var(--gap); border-radius: var(--r-sm); font-size: var(--t-sm); }
 .event-results { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 6px; }
 .event-results li { display: flex; gap: 10px; align-items: baseline; }
 .event-results .cell { flex: none; }

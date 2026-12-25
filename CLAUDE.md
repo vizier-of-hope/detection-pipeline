@@ -12,7 +12,7 @@ translating SIEM queries, reviews, coverage) delegate to the `detection-engineer
 - Never run `dettools.deploy` without `--dry-run` unless the user asks for a deploy.
 - Keep LF line endings (yamllint enforces it on YAML).
 - Web GUI: `python -m dettools.web` (`dettools/web/`, stdlib server + vanilla JS, tests in
-  `tests/test_web.py`). It must reuse `dettools.targets`/`evaluator`, never duplicate them.
+  `tests/test_web.py`; the page's own tests are in `tests/web/` and need node). It must reuse `dettools.targets`/`evaluator`, never duplicate them.
 
 ## Agent tests
 

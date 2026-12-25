@@ -30,7 +30,7 @@ from urllib.parse import parse_qs, urlparse
 import yaml
 from sigma.rule import SigmaRule
 
-from dettools.common import REPO_ROOT, load_fixture, load_rules
+from dettools.common import REPO_ROOT, load_fixture, load_rules, parse_events
 from dettools.evaluator import UnsupportedSigmaFeature, rule_matches
 from dettools.targets import TARGETS, convert, join_queries
 
@@ -40,6 +40,7 @@ RESULTS_DIR = REPO_ROOT / "agent-tests" / "results"
 RESULT_NAME = re.compile(r"^\d{8}-\d{6}\.json$")
 MAX_BODY = 512 * 1024
 GATE_LOCK = threading.Lock()
+FIXTURE_KEYS = ((True, "true_positives"), (False, "true_negatives"))
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 
@@ -73,6 +74,8 @@ def compile_rule(rule: SigmaRule) -> dict[str, dict]:
 def evaluate_events(rule: SigmaRule, cases: list[dict], expected: bool | None = None) -> list[dict]:
     results = []
     for case in cases:
+        if not isinstance(case, dict):
+            case = {"name": str(case)}
         name = str(case.get("name") or "unnamed")
         event = case.get("event")
         if not isinstance(event, dict):
@@ -90,6 +93,13 @@ def evaluate_events(rule: SigmaRule, cases: list[dict], expected: bool | None = 
     return results
 
 
+def evaluate_fixture(rule: SigmaRule, fixture: dict) -> list[dict]:
+    """Results for a tests/events file: each row says which way it should go and whether it did."""
+    return [{**row, "kind": key.removesuffix("s")}
+            for expected, key in FIXTURE_KEYS
+            for row in evaluate_events(rule, fixture.get(key) or [], expected)]
+
+
 def _repo_state() -> tuple:
     """Changes whenever a rule or fixture file changes, so caches stay fresh while you edit."""
     paths = list((REPO_ROOT / "rules").rglob("*.y*ml")) + list((REPO_ROOT / "tests" / "events").glob("*.y*ml"))
@@ -104,11 +114,8 @@ def _overview(state: tuple) -> dict:
         compiled = compile_rule(loaded.rule)
         tests = {"passed": 0, "total": 0}
         if loaded.fixture_path.exists():
-            fixture = load_fixture(loaded.fixture_path)
-            for expected, key in ((True, "true_positives"), (False, "true_negatives")):
-                for row in evaluate_events(loaded.rule, fixture.get(key) or [], expected):
-                    tests["total"] += 1
-                    tests["passed"] += bool(row.get("passed"))
+            rows = evaluate_fixture(loaded.rule, load_fixture(loaded.fixture_path))
+            tests = {"passed": sum(bool(r.get("passed")) for r in rows), "total": len(rows)}
         ls = raw.get("logsource") or {}
         rules.append({
             "id": str(raw.get("id")),
@@ -136,10 +143,7 @@ def rule_detail(rule_id: str) -> dict | None:
         fixture_text, cases = None, []
         if loaded.fixture_path.exists():
             fixture_text = loaded.fixture_path.read_text(encoding="utf-8")
-            fixture = load_fixture(loaded.fixture_path)
-            for expected, key in ((True, "true_positives"), (False, "true_negatives")):
-                for row in evaluate_events(loaded.rule, fixture.get(key) or [], expected):
-                    cases.append({**row, "kind": key[:-1]})
+            cases = evaluate_fixture(loaded.rule, load_fixture(loaded.fixture_path))
         return {
             "id": rule_id,
             "title": loaded.raw.get("title"),
@@ -169,14 +173,11 @@ def field_map() -> dict:
 
     logsources = []
     for title, (logsource, fields) in fieldmap.LOGSOURCES.items():
-        rows = []
-        for field in fields:
-            cells = {}
-            for key in TARGETS:
-                names, _ = fieldmap.mapped_fields(key, logsource, field)
-                cells[key] = names or None
-            rows.append({"field": field, "cells": cells})
-        logsources.append({"title": title, "rows": rows})
+        covered = [key for key in TARGETS if fieldmap.covers(key, logsource)]
+        rows = [{"field": field,
+                 "cells": {key: fieldmap.mapped_fields(key, logsource, field)[0] or None for key in covered}}
+                for field in fields]
+        logsources.append({"title": title, "targets": covered, "rows": rows})
     return {"targets": target_info(), "logsources": logsources}
 
 
@@ -250,13 +251,14 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Security-Policy",
-                         "default-src 'self'; style-src 'self' https://fonts.googleapis.com; "
-                         "font-src https://fonts.gstatic.com; img-src 'self' data:; frame-ancestors 'none'")
+                         "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'")
         self.end_headers()
         self.wfile.write(body)
 
     def _json(self, data, status: int = 200) -> None:
-        self._send(status, json.dumps(data, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+        # default=str: pasted YAML can hold values JSON has no type for
+        body = json.dumps(data, ensure_ascii=False, default=str).encode("utf-8")
+        self._send(status, body, "application/json; charset=utf-8")
 
     def _error(self, status: int, message: str) -> None:
         self._json({"error": message}, status)
@@ -275,7 +277,13 @@ class Handler(BaseHTTPRequestHandler):
         if origin and origin.removeprefix("http://") not in self._allowed_hosts():
             self._error(HTTPStatus.FORBIDDEN, "Cross-origin requests are not allowed.")
             return None
-        length = int(self.headers.get("Content-Length") or 0)
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = -1
+        if length < 0:
+            self._error(HTTPStatus.BAD_REQUEST, "Content-Length is not valid.")
+            return None
         if length > MAX_BODY:
             self._error(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "Request body is larger than 512 KB.")
             return None
@@ -289,8 +297,23 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return data
 
+    def _answer(self, route) -> None:
+        """Run a route. An unexpected error becomes a message in the page, not a dropped connection."""
+        try:
+            route()
+        except ConnectionError:
+            pass  # the browser went away
+        except Exception as exc:
+            self._error(HTTPStatus.INTERNAL_SERVER_ERROR, f"{type(exc).__name__}: {exc}")
+
     # -- routes
     def do_GET(self):
+        self._answer(self._get)
+
+    def do_POST(self):
+        self._answer(self._post)
+
+    def _get(self):
         if not self._guard():
             return
         url = urlparse(self.path)
@@ -317,7 +340,7 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._error(HTTPStatus.NOT_FOUND, "Not found.")
 
-    def do_POST(self):
+    def _post(self):
         if not self._guard():
             return
         path = urlparse(self.path).path
@@ -344,16 +367,23 @@ def _post_evaluate(handler: Handler, body: dict) -> None:
         handler._json({"ok": False, "error": error})
         return
     try:
-        events = yaml.safe_load(str(body.get("events", ""))) or []
-    except yaml.YAMLError as exc:
+        events = parse_events(str(body.get("events", ""))) or []
+    except (yaml.YAMLError, ValueError) as exc:
         handler._json({"ok": False, "error": f"Events are not valid YAML/JSON: {' '.join(str(exc).split())}"})
+        return
+    fixture_keys = [key for _, key in FIXTURE_KEYS if isinstance(events, dict) and key in events]
+    if fixture_keys:  # a whole file from tests/events
+        if not all(isinstance(events[key] or [], list) for key in fixture_keys):
+            handler._json({"ok": False, "error": f"{' and '.join(fixture_keys)} must be a list of events."})
+            return
+        handler._json({"ok": True, "results": evaluate_fixture(rule, events)})
         return
     if isinstance(events, dict):
         events = [events]
     if not isinstance(events, list):
         handler._json({"ok": False, "error": "Events must be a list, or a single event mapping."})
         return
-    # Accept bare events or {name, event} cases.
+    # Bare events or {name, event} cases.
     cases = [e if isinstance(e, dict) and "event" in e else {"name": f"event {i}", "event": e}
              for i, e in enumerate(events, 1)]
     handler._json({"ok": True, "results": evaluate_events(rule, cases)})
